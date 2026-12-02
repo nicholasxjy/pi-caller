@@ -89,11 +89,9 @@ function createHarness(t: TestContext, options: {
 
 	createPiCaller(pi as any, {
 		CustomEditor: FakeCustomEditor as any,
+		compositeTuiLine: (base, overlay, start, width) => base.slice(0, start) + overlay + base.slice(start + width),
 		stripTerminalSequences: (s) => s.replace(/\x1b\[[0-9;]*m/g, ""),
-		truncateToWidth: (s, width, ellipsis = "") => {
-			if (s.length <= width) return s;
-			return s.slice(0, Math.max(0, width - ellipsis.length)) + ellipsis;
-		},
+		visibleWidth: (s) => s.replace(/\x1b\[[0-9;]*m/g, "").length,
 		Type: fakeType,
 		runtimeDirectory: options.runtimeDirectoryOverride ?? (async () => options.runtimeDir),
 		labelDirectory: options.labelDir,
@@ -264,6 +262,34 @@ test("supports /sessions formatting, /send completions, tool metadata, and incom
 	assert.match(h.notifications.at(-1)!.message, /ZZZ-9/);
 
 	await h.emit("session_shutdown");
+});
+
+test("decorates the configured editor's own top row and preserves its styled right edge", async (t) => {
+	const h = createHarness(t, await setupDirs(t));
+	const prefix = "↑ 4 more ";
+	const edge = "\x1b[34m──\x1b[39m";
+	const top = prefix + "─".repeat(12) + edge;
+	const inputRows = ["draft", "bottom"];
+	let rows = Object.freeze([top, ...inputRows]);
+	const base = { render: (_width: number) => rows };
+	h.ctx.ui.setEditorComponent(() => base);
+	await h.emit("session_start");
+	const editor = h.getEditorFactory()!({}, { borderColor: (s: string) => s }, {});
+	assert.equal(editor, base);
+	const { details } = await h.tools.get("pi_caller_list").execute();
+	const label = details.peers.find((peer: { self: boolean }) => peer.self).label;
+	const expectedTop = prefix + "─".repeat(5) + `\x1b[7m ${label} \x1b[27m` + edge;
+	assert.deepEqual(editor.render(80), [expectedTop, ...inputRows]);
+	assert.equal(rows[0], top);
+
+	rows = Object.freeze(["─".repeat(20) + " working", ...inputRows]);
+	assert.equal(editor.render(80), rows);
+	await Promise.resolve();
+	assert.equal(h.statuses.at(-1)?.text, label);
+
+	await h.emit("session_shutdown");
+	rows = Object.freeze([top, ...inputRows]);
+	assert.equal(editor.render(80), rows);
 });
 
 test("renders badge in top border on wide screens and falls back to status bar on narrow screens", async (t) => {

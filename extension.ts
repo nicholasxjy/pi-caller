@@ -1,5 +1,5 @@
 import type { CustomEditor, ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import type { EditorTheme, KeybindingsManager, TUI } from "@earendil-works/pi-tui";
+import type { compositeTuiLine } from "@earendil-works/pi-tui";
 import type { Type as TypeBox } from "typebox";
 import {
 	ephemeralLabel,
@@ -15,14 +15,10 @@ export const extension = "pi-caller";
 const maxSessionNameLength = 60;
 
 export interface PiCallerDeps {
-	CustomEditor: new (
-		tui: TUI,
-		theme: EditorTheme,
-		keybindings: KeybindingsManager,
-		options?: { embedWorkingStatus?: boolean },
-	) => CustomEditor;
+	CustomEditor: typeof CustomEditor;
+	compositeTuiLine: typeof compositeTuiLine;
 	stripTerminalSequences: (text: string) => string;
-	truncateToWidth: (text: string, width: number, ellipsis?: string) => string;
+	visibleWidth: (text: string) => number;
 	Type: typeof TypeBox;
 	runtimeDirectory?: () => Promise<string>;
 	labelDirectory?: string;
@@ -50,14 +46,15 @@ export function describeSessions(peers: ListedPeer[]): string {
 export function showSessionLabel(
 	ui: ExtensionUIContext,
 	label: string,
-	deps: Pick<PiCallerDeps, "CustomEditor" | "stripTerminalSequences" | "truncateToWidth">,
+	deps: Pick<PiCallerDeps, "CustomEditor" | "compositeTuiLine" | "stripTerminalSequences" | "visibleWidth">,
 	isActive: () => boolean = () => true,
 ) {
 	const previous = ui.getEditorComponent();
 	const badge = ` ${label} `;
-	const rightBorder = "──";
-	const reserve = badge.length + rightBorder.length;
-	const requiredBorder = "─".repeat(reserve + 1);
+	const badgeWidth = deps.visibleWidth(badge);
+	const rightInset = 2;
+	// Inspect the host's fill to avoid covering its working or scroll indicator.
+	const requiredFill = "─".repeat(1 + badgeWidth + rightInset);
 	let fallbackShown: boolean | undefined;
 
 	function syncFallback(needFallback: boolean) {
@@ -75,16 +72,19 @@ export function showSessionLabel(
 		const render = editor.render.bind(editor);
 		editor.render = (width) => {
 			const lines = render(width);
+			if (!isActive()) return lines;
 			const top = lines[0];
-			if (!top || width <= reserve || !deps.stripTerminalSequences(top).endsWith(requiredBorder)) {
+			if (!top || !deps.stripTerminalSequences(top).endsWith(requiredFill)) {
 				syncFallback(true);
 				return lines;
 			}
 
 			syncFallback(false);
-			const suffix = `\x1b[7m${badge}\x1b[27m${rightBorder}`;
-			const styled = editor.borderColor?.(suffix) ?? theme.borderColor(suffix);
-			return [deps.truncateToWidth(top, width - reserve, "") + styled, ...lines.slice(1)];
+			const topWidth = deps.visibleWidth(top);
+			const highlight = `\x1b[7m${badge}\x1b[27m`;
+			const styled = editor.borderColor?.(highlight) ?? theme.borderColor(highlight);
+			const labeledTop = deps.compositeTuiLine(top, styled, topWidth - rightInset - badgeWidth, badgeWidth, topWidth);
+			return [labeledTop, ...lines.slice(1)];
 		};
 		return editor;
 	});

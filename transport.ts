@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
+import type { Stats } from "node:fs";
 import { lstat, mkdir, readdir, readlink, rmdir, symlink, unlink } from "node:fs/promises";
 import { createServer, request, type IncomingMessage } from "node:http";
 import { homedir } from "node:os";
@@ -51,7 +52,7 @@ function userId(): number {
 	return uid;
 }
 
-function isOwnedPrivateDirectory(stat: Awaited<ReturnType<typeof lstat>>, uid: number): boolean {
+function isOwnedPrivateDirectory(stat: Stats, uid: number): boolean {
 	return stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0;
 }
 
